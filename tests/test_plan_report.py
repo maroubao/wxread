@@ -91,7 +91,7 @@ def test_report_separates_not_run_from_interrupted_timeout(store, monkeypatch):
     idle = _saved_account(store, "222", "未跑号", progress={"run_id": "ghost-2", "batch_id": batch, "read_count": 0, "target_count": 6})
     excluded = _saved_account(store, "333", "计划外")
     _feishu(store)
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": notify.NotifyResult(channel, True))
     captured: dict = {}
 
     def render(records, accounts):

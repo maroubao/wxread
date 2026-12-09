@@ -846,7 +846,7 @@ function openSettings() {
   for (const [channel, title] of Object.entries(CHANNEL_NAMES)) {
     const cfg = block[channel] || {};
     putText($(channel + "-saved"), Object.keys(cfg).length ? "已保存" : "");
-    const secretFields = channel === "email" ? ["password"] : channel === "pushplus" ? ["token"] : channel === "feishu" ? ["webhook", "secret"] : ["bot-token"];
+    const secretFields = channel === "email" ? ["password"] : channel === "pushplus" ? ["token"] : channel === "feishu" ? ["webhook", "secret", "app-secret"] : ["bot-token"];
     for (const field of secretFields) {
       const input = $(channel + "-" + field);
       input.value = "";
@@ -854,6 +854,8 @@ function openSettings() {
     }
   }
   const email = block.email || {};
+  const feishu = block.feishu || {};
+  $("feishu-app-id").value = feishu.app_id || "";
   for (const name of ["host", "port", "user", "to"]) $("email-" + name).value = email[name] || "";
   $("telegram-chat-id").value = block.telegram?.chat_id || "";
   showDialog("settings-dialog");
@@ -863,7 +865,7 @@ async function saveNotifications() {
   const payload = { enabled: channels.length > 0, channels };
   const fields = {
     email: { host: "email-host", port: "email-port", user: "email-user", password: "email-password", to: "email-to" },
-    pushplus: { token: "pushplus-token" }, feishu: { webhook: "feishu-webhook", secret: "feishu-secret" },
+    pushplus: { token: "pushplus-token" }, feishu: { webhook: "feishu-webhook", secret: "feishu-secret", app_id: "feishu-app-id", app_secret: "feishu-app-secret" },
     telegram: { bot_token: "telegram-bot-token", chat_id: "telegram-chat-id" },
   };
   for (const [channel, inputs] of Object.entries(fields)) {

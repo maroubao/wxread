@@ -114,7 +114,7 @@ Reader 的第一次读取也等待 pace（默认 30 秒）。默认目标 40 次
 
 飞书在每天读后发送一条批次摘要，L0/L1 成功也发，L2 恢复完成目标算成功。其他渠道保持 L2/L3 异常提醒，避免给飞书再发同批重复异常消息。停用自动计划时不发正常日常摘要；同一 `batch_id` 的重跑用通知 ledger 去重，新 `batch_id` 才是新一轮。独立 scheduler heartbeat 只记录调度层是否仍能启动，不触发 read/warm；已有 read 心跳缺失超过 26 小时时，通过同一 ledger 去重发送 read_stall 告警。
 
-FEISHU_WEBHOOK 兼容迁入加密设置；已保存的用户渠道开关不被自动覆盖。飞书可配置 secret 做 HMAC 签名，并检查 JSON 成功码；HTTP 失败只输出脱敏信息。
+FEISHU_WEBHOOK 兼容迁入加密设置；已保存的用户渠道开关不被自动覆盖。飞书可配置 secret 做 HMAC 签名，并检查 JSON 成功码；HTTP 失败只输出脱敏信息。异常提醒正文使用艾尔海森语气收尾，并按失败类别上传官方 Q 版图片、发送独立 `image_key` 消息；App ID / App Secret 可选，缺少时文字照常发送，图片失败单独报告。
 
 | 退出码 | 含义 |
 | --- | --- |

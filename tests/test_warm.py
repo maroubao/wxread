@@ -101,12 +101,31 @@ def test_worker_warns_once_then_confirms_once(store, monkeypatch):
     store.save_account(make_account())
     store.save_settings({"notifications": {"enabled": True, "channels": ["email"], "email": {}}})
     sent = []
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: sent.append((title, text)) or notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": sent.append((title, text)) or notify.NotifyResult(channel, True))
     for _attempt in range(4):
         worker.cmd_warm(store, {}, transport_factory=RejectedTransport)
     assert len(sent) == 2, sent
     assert "保活预警" in sent[0][0]
     assert "重新扫码" in sent[1][0]
+
+
+def test_partial_image_failure_does_not_repeat_confirmed_warm_alert(store, monkeypatch):
+    from wxread import notify, worker
+
+    store.save_account(make_account())
+    store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
+    sent = []
+
+    def sender(channel, cfg, title, text, image=""):
+        sent.append((title, text, image))
+        return notify.NotifyResult(channel, True, "文字已发送，图片未发送：缺少飞书应用凭据", partial=True)
+
+    monkeypatch.setattr(notify, "send", sender)
+    for _attempt in range(4):
+        worker.cmd_warm(store, {}, transport_factory=RejectedTransport)
+    assert len(sent) == 2, sent
+    assert [item[2] for item in sent] == ["warm", "rebind"]
+    assert store.load_account("acc1")["warm_notified"] is True
 
 
 def test_first_confirmed_failure_is_only_a_warning(store):
@@ -151,7 +170,7 @@ def test_read_stall_silent_when_read_never_recorded(store, monkeypatch):
     store.save_settings({"notifications": {"enabled": True, "channels": ["email"], "email": {}}})
     sent = []
     monkeypatch.setattr(
-        notify, "send", lambda channel, cfg, title, text: sent.append((title, text)) or notify.NotifyResult(channel, True)
+        notify, "send", lambda channel, cfg, title, text, image="": sent.append((title, text)) or notify.NotifyResult(channel, True)
     )
     worker.cmd_warm(store, {}, transport_factory=FakeTransport)
     worker.cmd_warm(store, {}, transport_factory=FakeTransport)
@@ -171,7 +190,7 @@ def test_read_stall_alerts_once_when_read_is_stale(store, monkeypatch):
     store.save_heartbeat("read", at=old, batch_id="b1", run_id="r1")
     sent = []
     monkeypatch.setattr(
-        notify, "send", lambda channel, cfg, title, text: sent.append((title, text)) or notify.NotifyResult(channel, True)
+        notify, "send", lambda channel, cfg, title, text, image="": sent.append((title, text)) or notify.NotifyResult(channel, True)
     )
     worker.cmd_warm(store, {}, transport_factory=FakeTransport)
     worker.cmd_warm(store, {}, transport_factory=FakeTransport)

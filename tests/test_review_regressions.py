@@ -103,7 +103,7 @@ def test_l2_then_stop_records_cancellation_without_exception_alert(store, monkey
     store.save_account(account)
     store.save_settings({"notifications": {"enabled": True, "channels": ["feishu", "pushplus"]}})
     messages = []
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: messages.append((channel, text)) or notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": messages.append((channel, text)) or notify.NotifyResult(channel, True))
 
     class StopAfterRecovery(FakeTransport):
         def __init__(self):

@@ -14,7 +14,7 @@ def test_successful_read_sends_one_daily_feishu_summary(store, monkeypatch):
     store.save_account(account)
     store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
     messages = []
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: messages.append((channel, title, text)) or notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": messages.append((channel, title, text)) or notify.NotifyResult(channel, True))
     worker.cmd_read(store, env_base(), transport_factory=lambda: FakeTransport([ok(), ok()]), sleep=lambda _s: None)
     assert len(messages) == 1 and messages[0][0] == "feishu"
     assert "1/1" in messages[0][1] and "完成" in messages[0][2]

@@ -438,18 +438,18 @@ def _read_stall_alert(store: StateStore, env: Mapping[str, str], accounts: list[
         reason = f"read 心跳已超过 {label}（最后心跳：{read_date}）"
     else:
         reason = "read 心跳记录缺失或损坏"
-    title, message = notify.render_failure(
+    title, message, image = notify.render_failure_media(
         "调度停摆",
         reason,
         "请检查 read workflow 是否连续失败，以及账户是否需要重新扫码",
         subject="阅读停摆提醒",
     )
-    deliveries = notify.dispatch(settings, title, message, channels=alert_channels)
+    deliveries = notify.dispatch(settings, title, message, channels=alert_channels, image=image)
     accepted = bool(deliveries) and all(delivery.ok for delivery in deliveries)
-    detail = "; ".join(scrub(delivery.detail) for delivery in deliveries if not delivery.ok)
+    detail = "; ".join(scrub(delivery.detail) for delivery in deliveries if delivery.detail)
     _record_ledger(store, key, "sent" if accepted else "failed", detail=detail)
-    if not accepted:
-        log.warning("阅读停摆提醒发送失败：%s", detail)
+    if detail:
+        log.info("阅读停摆提醒：%s", detail)
 
 
 def cmd_plan(store: StateStore, env: Mapping[str, str]) -> int:
@@ -604,9 +604,11 @@ def cmd_read(store: StateStore, env: Mapping[str, str], transport_factory=None, 
                     continue
                 from . import notify
 
-                title, message = notify.render_read_alert(record)
-                for delivery in notify.dispatch(settings, title, message, channels=alert_channels):
-                    if not delivery.ok:
+                title, message, image = notify.render_read_alert_media(record)
+                for delivery in notify.dispatch(settings, title, message, channels=alert_channels, image=image):
+                    if delivery.partial:
+                        log.warning("通知 %s 部分成功：%s", delivery.channel, scrub(delivery.detail))
+                    elif not delivery.ok:
                         log.warning("通知 %s 发送失败：%s", delivery.channel, scrub(delivery.detail))
         except Exception as exc:  # 通知失败不得吞掉阅读结果和退出码
             log.warning("通知发送失败（不影响阅读结果）：%s", scrub(str(exc)))
@@ -674,7 +676,7 @@ def cmd_warm(store: StateStore, env: Mapping[str, str], transport_factory=None, 
 
         for result in pending:
             if result.warning:
-                title, message = notify.render_failure(
+                title, message, image = notify.render_failure_media(
                     result.label or result.account_id,
                     result.note,
                     "本次仍按原会话继续；下一次保活仍失败就需要在控制台重新扫码",
@@ -682,10 +684,13 @@ def cmd_warm(store: StateStore, env: Mapping[str, str], transport_factory=None, 
                 )
                 after_send = mark_warned
             else:
-                title, message = notify.render_failure(result.label or result.account_id, result.note, "重新扫码后会恢复每日阅读")
+                title, message, image = notify.render_failure_media(result.label or result.account_id, result.note, "重新扫码后会恢复每日阅读")
                 after_send = mark_notified
-            deliveries = notify.dispatch(settings, title, message)
-            if all(delivery.ok for delivery in deliveries):
+            deliveries = notify.dispatch(settings, title, message, image=image)
+            for delivery in deliveries:
+                if delivery.partial:
+                    log.warning("保活通知 %s 部分成功：%s", delivery.channel, scrub(delivery.detail))
+            if deliveries and all(delivery.ok for delivery in deliveries):
                 store.mutate_account(result.account_id, after_send, "chore(state): warm notification")
     if any(result.reason == warm_mod.WARM_REASON_STATE for result in summary.results):
         return EXIT_STATE

@@ -48,10 +48,10 @@ def test_late_start_records_without_requests_and_batch_continues():
 def test_daily_summary_ledger_sends_once_per_batch_and_retries_after_failure(monkeypatch):
     _backend, store = make_store(env_base(WXREAD_BATCH_ID="b-ledger"))
     store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
-    sent: list[tuple[str, str]] = []
+    sent: list[tuple[str, str, str]] = []
 
-    def dispatch(settings, title, text, channels=None):
-        sent.append((title, text))
+    def dispatch(settings, title, text, channels=None, image=""):
+        sent.append((title, text, image))
         return [notify.NotifyResult("feishu", True)]
 
     monkeypatch.setattr(notify, "dispatch", dispatch)

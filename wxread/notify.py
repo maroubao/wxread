@@ -33,14 +33,19 @@ class NotifyError(RuntimeError):
     """渠道发送失败（网络、鉴权、配置缺失）。"""
 
 
+class FeishuPartialError(NotifyError):
+    """飞书文字已送达，但图片附加步骤失败。"""
+
+
 @dataclass
 class NotifyResult:
     channel: str
     ok: bool
     detail: str = ""
+    partial: bool = False
 
     def as_dict(self) -> dict:
-        return {"channel": self.channel, "ok": self.ok, "detail": scrub(self.detail)}
+        return {"channel": self.channel, "ok": self.ok, "partial": self.partial, "detail": scrub(self.detail)}
 
 
 def render_run_report(records: list[Mapping]) -> tuple[str, str]:
@@ -111,6 +116,13 @@ def render_daily_report(records: list[Mapping], accounts: list[Mapping]) -> tupl
 
 
 ALHAITHAM_MEME_LINK = "https://www.miyoushe.com/ys/article/61444429"
+# 官方文章里的三张 240×240 原图；按文章顺序作为默认映射，可由通知配置逐项覆盖。
+ALHAITHAM_MEME_IMAGES = (
+    "https://upload-bbs.miyoushe.com/upload/2025/07/13/363839390/3ad8c65082d84629a88de2a54f6f8727_1869368464684996920.png?x-oss-process=image//resize,s_600/quality,q_80/auto-orient,0/interlace,1/format,png",
+    "https://upload-bbs.miyoushe.com/upload/2025/07/13/363839390/d22de341f45cb1e3c239a0e8b91f0daf_1186649317069019205.png?x-oss-process=image//resize,s_600/quality,q_80/auto-orient,0/interlace,1/format,png",
+    "https://upload-bbs.miyoushe.com/upload/2025/07/13/363839390/73b3806493559883e71743685324eca7_5265581380257757508.png?x-oss-process=image//resize,s_600/quality,q_80/auto-orient,0/interlace,1/format,png",
+)
+ALHAITHAM_MEME_CATEGORIES = ("rebind", "params", "changed", "state", "stall", "warm", "fallback")
 ALHAITHAM_LINES = {
     "rebind": "麻烦事。",
     "params": "失策。",
@@ -138,6 +150,22 @@ def _alhaitham_line(subject: str, reason: str = "", *, state_error: bool = False
     return ALHAITHAM_LINES["fallback"]
 
 
+def _alhaitham_category(subject: str, reason: str = "", *, state_error: bool = False) -> str:
+    if subject == "阅读停摆提醒":
+        return "stall"
+    if subject.startswith("保活"):
+        return "warm"
+    if state_error or subject == "阅读结果保存失败":
+        return "state"
+    if reason in {"cancelled", "superseded", "disabled", "interrupted", "interrupted_timeout", "deadline", "late_start"}:
+        return "changed"
+    if reason in {"payload_invalid", "no_synckey"}:
+        return "params"
+    if subject in {"需要重新扫码", "阅读失败", "自动取参需重试"}:
+        return "rebind"
+    return "fallback"
+
+
 def _alhaitham_hint(subject: str, reason: str) -> str:
     if reason in {"payload_invalid", "no_synckey"}:
         return "打开控制台，重新自动获取阅读参数后再试。"
@@ -148,7 +176,7 @@ def _alhaitham_hint(subject: str, reason: str) -> str:
     return "查看 read workflow 日志；若提示登录失效，请在控制台重新扫码。"
 
 
-def render_failure(account_label: str, reason: str, hint: str = "", subject: str = "需要重新扫码") -> tuple[str, str]:
+def render_failure_media(account_label: str, reason: str, hint: str = "", subject: str = "需要重新扫码") -> tuple[str, str, str]:
     title = f"{DEFAULT_SUBJECT_PREFIX} {subject}：{account_label}"
     lines = [f"账户：{account_label}", f"原因：{reason or '未提供'}"]
     if hint:
@@ -156,11 +184,15 @@ def render_failure(account_label: str, reason: str, hint: str = "", subject: str
     else:
         lines.append(f"建议：{_alhaitham_hint(subject, reason)}")
     lines.append(f"——艾尔海森：{_alhaitham_line(subject, reason)}")
-    lines.append(f"Q版表情包：{ALHAITHAM_MEME_LINK}")
-    return scrub(title), scrub("\n".join(lines))
+    return scrub(title), scrub("\n".join(lines)), _alhaitham_category(subject, reason)
 
 
-def render_read_alert(record: Mapping) -> tuple[str, str]:
+def render_failure(account_label: str, reason: str, hint: str = "", subject: str = "需要重新扫码") -> tuple[str, str]:
+    title, text, _ = render_failure_media(account_label, reason, hint, subject)
+    return title, text
+
+
+def render_read_alert_media(record: Mapping) -> tuple[str, str, str]:
     label = str(record.get("label") or record.get("account_id") or "账户")
     reason = str(record.get("reason") or "")
     count = int(record.get("read_count") or 0)
@@ -187,13 +219,116 @@ def render_read_alert(record: Mapping) -> tuple[str, str]:
         f"原因：{reason or '未提供'}",
         f"建议：{_alhaitham_hint(subject, reason)}",
         f"——艾尔海森：{_alhaitham_line(subject, reason, state_error=bool(record.get('state_error')))}",
-        f"Q版表情包：{ALHAITHAM_MEME_LINK}",
     ]
-    return scrub(title), scrub("\n".join(lines))
+    category = _alhaitham_category(subject, reason, state_error=bool(record.get("state_error")))
+    return scrub(title), scrub("\n".join(lines)), category
+
+
+def render_read_alert(record: Mapping) -> tuple[str, str]:
+    title, text, _ = render_read_alert_media(record)
+    return title, text
 
 
 def render_test(channel: str) -> tuple[str, str]:
     return f"{DEFAULT_SUBJECT_PREFIX} 测试通知（{channel}）", f"这是一条来自 wxread 的测试消息：{channel} 通道可用。"
+
+
+_FEISHU_IMAGE_KEY_CACHE: dict[str, str] = {}
+
+
+def _feishu_tenant_token(cfg: Mapping) -> str:
+    app_id = str(cfg.get("app_id") or "").strip()
+    app_secret = str(cfg.get("app_secret") or "")
+    if not app_id or not app_secret:
+        raise NotifyError("缺少飞书应用凭据")
+    try:
+        body = json.dumps({"app_id": app_id, "app_secret": app_secret}).encode("utf-8")
+        response = json.loads(_post(
+            "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+            body, {"Content-Type": "application/json"},
+        ))
+    except NotifyError:
+        raise
+    except Exception as exc:
+        raise NotifyError(f"飞书凭据请求失败（{type(exc).__name__}）") from exc
+    if response.get("code") != 0 or not response.get("tenant_access_token"):
+        raise NotifyError("飞书应用凭据无效")
+    return str(response["tenant_access_token"])
+
+
+def _post_multipart(url: str, token: str, content: bytes) -> str:
+    boundary = "----wxread-notification"
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"image_type\"\r\n\r\nmessage\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"alhaitham.png\"\r\n"
+        f"Content-Type: image/png\r\n\r\n"
+    ).encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    try:
+        raw = _post(url, body, {"Authorization": f"Bearer {token}", "Content-Type": f"multipart/form-data; boundary={boundary}"})
+        response = json.loads(raw)
+    except NotifyError:
+        raise
+    except Exception as exc:
+        raise NotifyError(f"图片上传失败（{type(exc).__name__}）") from exc
+    if response.get("code") != 0 or not response.get("image_key"):
+        raise NotifyError("飞书图片上传失败")
+    return str(response["image_key"])
+
+
+def _feishu_image_key(cfg: Mapping, category: str = "fallback") -> str:
+    if category not in ALHAITHAM_MEME_CATEGORIES:
+        category = "fallback"
+    keys = cfg.get("meme_image_keys") or {}
+    key = str(keys.get(category) or "").strip() if isinstance(keys, dict) else ""
+    if key:
+        return key
+    images = cfg.get("meme_images") or {}
+    url = str(images.get(category) or "").strip() if isinstance(images, dict) else ""
+    if not url:
+        default_index = {
+            "rebind": 0, "params": 1, "changed": 2, "state": 1,
+            "stall": 2, "warm": 0, "fallback": 0,
+        }[category]
+        url = ALHAITHAM_MEME_IMAGES[default_index]
+    cache_key = f"{category}:{url}"
+    if cache_key in _FEISHU_IMAGE_KEY_CACHE:
+        return _FEISHU_IMAGE_KEY_CACHE[cache_key]
+    try:
+        image = urllib.request.urlopen(url, timeout=HTTP_TIMEOUT).read(2 * 1024 * 1024)
+        if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("非PNG图片")
+        token = _feishu_tenant_token(cfg)
+        key = _post_multipart(
+            "https://open.feishu.cn/open-apis/im/v1/images", token, image
+        )
+    except NotifyError:
+        raise
+    except Exception as exc:
+        raise NotifyError(f"图片上传失败（{type(exc).__name__}）") from exc
+    _FEISHU_IMAGE_KEY_CACHE[cache_key] = key
+    return key
+
+
+def _send_feishu_payload(cfg: Mapping, payload: Mapping) -> str:
+    payload = dict(payload)
+    secret = str(cfg.get("secret") or "")
+    if secret:
+        timestamp = str(int(time.time()))
+        signing_key = f"{timestamp}\n{secret}".encode("utf-8")
+        payload.update({
+            "timestamp": timestamp,
+            "sign": base64.b64encode(hmac.new(signing_key, b"", hashlib.sha256).digest()).decode(),
+        })
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    webhook = str(cfg.get("webhook") or "").strip()
+    raw = _post(webhook, body, {"Content-Type": "application/json"})
+    try:
+        response = json.loads(raw)
+    except ValueError:
+        raise NotifyError("飞书响应不是JSON")
+    if response.get("code", response.get("StatusCode")) != 0:
+        return str(response.get("msg") or response.get("StatusMessage") or "飞书接口返回失败")[:200]
+    return ""
 
 
 def _post(url: str, body: bytes, headers: Mapping[str, str]) -> str:
@@ -243,23 +378,22 @@ def send_pushplus(cfg: Mapping, title: str, text: str) -> str:
     return "" if '"code":200' in raw.replace(" ", "") else raw[:200]
 
 
-def send_feishu(cfg: Mapping, title: str, text: str) -> str:
+def send_feishu(cfg: Mapping, title: str, text: str, image: str = "") -> str:
     webhook = (cfg.get("webhook") or "").strip()
     if not webhook:
         raise NotifyError("飞书缺少 webhook")
-    payload = {"msg_type": "text", "content": {"text": f"{scrub(title)}\n{scrub(text)}"}}
-    secret = str(cfg.get("secret") or "")
-    if secret:
-        timestamp = str(int(time.time()))
-        signing_key = f"{timestamp}\n{secret}".encode("utf-8")
-        payload.update({"timestamp": timestamp, "sign": base64.b64encode(hmac.new(signing_key, b"", hashlib.sha256).digest()).decode()})
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    raw = _post(webhook, body, {"Content-Type": "application/json"})
+    text_payload = {"msg_type": "text", "content": {"text": f"{scrub(title)}\n{scrub(text)}"}}
+    leftover = _send_feishu_payload(cfg, text_payload)
+    if leftover:
+        return leftover
+    if not image:
+        return ""
     try:
-        response = json.loads(raw)
-    except ValueError:
-        raise NotifyError("飞书响应不是JSON")
-    return "" if response.get("code", response.get("StatusCode")) == 0 else str(response.get("msg") or response.get("StatusMessage") or "飞书接口返回失败")[:200]
+        key = _feishu_image_key(cfg, image)
+        leftover = _send_feishu_payload(cfg, {"msg_type": "image", "content": {"image_key": key}})
+    except NotifyError as exc:
+        raise FeishuPartialError(f"文字已发送，图片未发送：{exc}") from exc
+    return leftover
 
 
 def send_telegram(cfg: Mapping, title: str, text: str) -> str:
@@ -283,12 +417,14 @@ _SENDERS = {
 }
 
 
-def send(channel: str, cfg: Mapping, title: str, text: str) -> NotifyResult:
+def send(channel: str, cfg: Mapping, title: str, text: str, image: str = "") -> NotifyResult:
     sender = _SENDERS.get(channel)
     if sender is None:
         return NotifyResult(channel, False, f"未知渠道 {channel}")
     try:
-        leftover = sender(cfg, title, text)
+        leftover = sender(cfg, title, text, image) if channel == "feishu" else sender(cfg, title, text)
+    except FeishuPartialError as exc:
+        return NotifyResult(channel, True, str(exc), partial=True)
     except (NotifyError, ValueError, TypeError) as exc:
         return NotifyResult(channel, False, str(exc))
     if leftover:
@@ -296,7 +432,7 @@ def send(channel: str, cfg: Mapping, title: str, text: str) -> NotifyResult:
     return NotifyResult(channel, True)
 
 
-def dispatch(settings: Mapping, title: str, text: str, channels: list[str] | None = None) -> list[NotifyResult]:
+def dispatch(settings: Mapping, title: str, text: str, channels: list[str] | None = None, image: str = "") -> list[NotifyResult]:
     """按 settings.notifications 发一遍；未启用则返回空列表（不是错误）。"""
     block = dict(settings.get("notifications") or {})
     if not block.get("enabled"):
@@ -308,7 +444,7 @@ def dispatch(settings: Mapping, title: str, text: str, channels: list[str] | Non
             results.append(NotifyResult(channel, False, "未支持的渠道"))
             continue
         try:
-            results.append(send(channel, dict(block.get(channel) or {}), scrub(title), scrub(text)))
+            results.append(send(channel, dict(block.get(channel) or {}), scrub(title), scrub(text), image))
         except Exception as exc:
             results.append(NotifyResult(channel, False, scrub(str(exc))))
     return results

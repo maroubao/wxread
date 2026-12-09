@@ -10,7 +10,7 @@ def test_shard_defers_and_final_report_sends_one_summary(store, monkeypatch):
     store.save_account(account)
     store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
     messages = []
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: messages.append((title, text)) or notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": messages.append((title, text)) or notify.NotifyResult(channel, True))
     env = env_base(WXREAD_BATCH_ID="batch-one", WXREAD_REPORT_MODE="defer")
     worker.cmd_read(store, env, transport_factory=lambda: FakeTransport([ok(), ok()]), sleep=lambda _s: None)
     assert messages == []
@@ -35,7 +35,7 @@ def test_selected_account_report_excludes_other_account_targets(store, monkeypat
     store.save_account(second)
     store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
     messages = []
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: messages.append((title, text)) or notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": messages.append((title, text)) or notify.NotifyResult(channel, True))
     env = env_base(WXREAD_ACCOUNT_IDS=first.id, WXREAD_BATCH_ID="selected", WXREAD_REPORT_MODE="defer")
     worker.cmd_read(store, env, transport_factory=lambda: FakeTransport([ok(), ok()]), sleep=lambda _s: None)
     assert worker.cmd_report(store, env) == 0
