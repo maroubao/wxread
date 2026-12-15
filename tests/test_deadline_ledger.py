@@ -50,8 +50,8 @@ def test_daily_summary_ledger_sends_once_per_batch_and_retries_after_failure(mon
     store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
     sent: list[tuple[str, str, str]] = []
 
-    def dispatch(settings, title, text, channels=None, image=""):
-        sent.append((title, text, image))
+    def dispatch(settings, title, text, channels=None):
+        sent.append((title, text))
         return [notify.NotifyResult("feishu", True)]
 
     monkeypatch.setattr(notify, "dispatch", dispatch)

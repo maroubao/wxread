@@ -14,34 +14,34 @@ def run_with_notifications(store, monkeypatch, script, channels=("email",)):
     store.save_account(account)
     store.save_settings({"notifications": {"enabled": True, "channels": list(channels), "email": {}, "feishu": {"webhook": "fixture"}}})
     messages = []
-    images = []
-    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text, image="": messages.append((channel, title, text)) or images.append(image) or notify.NotifyResult(channel, True))
+    monkeypatch.setattr(notify, "send", lambda channel, cfg, title, text: messages.append((channel, title, text)) or notify.NotifyResult(channel, True))
     worker.cmd_read(store, env_base(), transport_factory=lambda: FakeTransport(script), sleep=lambda _s: None)
-    return messages, images
+    return messages
 
 
 @pytest.mark.parametrize("script", [[ok(), ok()], [TransportError("temporary"), ok(), ok()]])
 def test_l0_and_l1_do_not_notify(store, monkeypatch, script):
-    assert run_with_notifications(store, monkeypatch, script) == ([], [])
+    assert run_with_notifications(store, monkeypatch, script) == []
 
 
 def test_l2_recovery_sends_a_recovery_message(store, monkeypatch):
-    messages, _ = run_with_notifications(store, monkeypatch, [err(-2012), renew_ok(), ok(), ok()])
+    messages = run_with_notifications(store, monkeypatch, [err(-2012), renew_ok(), ok(), ok()])
     email = [item for item in messages if item[0] == "email"]
     assert len(email) == 1
-    assert "恢复" in email[0][1]
+    assert "阅读完成" in email[0][1]
+    assert "艾尔海森" in email[0][2]
     assert "重新扫码" not in email[0][1]
 
 
 def test_l3_failure_sends_a_rebind_message(store, monkeypatch):
-    messages, _ = run_with_notifications(store, monkeypatch, [err(-2012), renew_ok(), err(-2012)])
+    messages = run_with_notifications(store, monkeypatch, [err(-2012), renew_ok(), err(-2012)])
     email = [item for item in messages if item[0] == "email"]
     assert len(email) == 1
     assert "重新扫码" in email[0][1]
 
 
 def test_reading_failures_are_also_sent_to_feishu(store, monkeypatch):
-    messages, images = run_with_notifications(
+    messages = run_with_notifications(
         store,
         monkeypatch,
         [err(-2012), renew_ok(), err(-2012)],
@@ -51,8 +51,6 @@ def test_reading_failures_are_also_sent_to_feishu(store, monkeypatch):
     assert len(failures) == 1
     assert "艾尔海森" in failures[0][2]
     assert "麻烦事" in failures[0][2]
-    assert "https://www.miyoushe.com/ys/article/61444429" not in failures[0][2]
-    assert images.count("rebind") == 2  # email 和飞书都携带图片类别，由飞书端决定是否上传
 
 
 def test_alert_channels_keep_feishu_when_configured():
@@ -62,7 +60,7 @@ def test_alert_channels_keep_feishu_when_configured():
 
 
 def test_a_bad_notification_channel_does_not_break_the_batch(monkeypatch):
-    def sender(channel, _cfg, _title, _text, image=""):
+    def sender(channel, _cfg, _title, _text):
         if channel == "email":
             raise ValueError("bad port")
         return notify.NotifyResult(channel, True)
