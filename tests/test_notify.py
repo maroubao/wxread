@@ -122,6 +122,15 @@ def test_daily_report_does_not_mark_usable_payload_as_corrupt():
     assert "读取参数/响应异常" not in title + text
 
 
+def test_daily_report_keeps_partial_payload_failure_as_incomplete_when_login_flagged():
+    _, text = notify.render_daily_report(
+        [{"account_id": "a", "label": "主号", "reason": "payload_invalid", "read_count": 8, "target_count": 40, "exit_code": 2}],
+        [{"id": "a", "label": "主号", "enabled": True, "target_count": 40, "status": "needs_login"}],
+    )
+    assert "未完成" in text
+    assert "需要重新扫码" not in text
+
+
 def test_daily_report_uses_parameter_response_issue_only_when_no_reads():
     _, text = notify.render_daily_report(
         [{"account_id": "a", "label": "主号", "reason": "payload_invalid", "read_count": 0, "target_count": 40, "exit_code": 2}],

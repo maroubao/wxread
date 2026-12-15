@@ -83,6 +83,8 @@ def render_daily_report(records: list[Mapping], accounts: list[Mapping]) -> tupl
         status = "完成" if ok else "需要重新扫码" if account.get("status") == "needs_login" else "未完成"
         if not ok and record.get("state_error"):
             status = "结果保存失败"
+        elif not ok and reason in {"payload_invalid", "no_synckey"} and count > 0:
+            status = "未完成"
         elif not ok and account.get("status") == "needs_login":
             status = "需要重新扫码"
         elif not ok and reason in {"cancelled", "superseded", "disabled", "interrupted"}:
