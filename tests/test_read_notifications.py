@@ -28,7 +28,8 @@ def test_l2_recovery_sends_a_recovery_message(store, monkeypatch):
     messages = run_with_notifications(store, monkeypatch, [err(-2012), renew_ok(), ok(), ok()])
     email = [item for item in messages if item[0] == "email"]
     assert len(email) == 1
-    assert "恢复" in email[0][1]
+    assert "阅读完成" in email[0][1]
+    assert "艾尔海森" in email[0][2]
     assert "重新扫码" not in email[0][1]
 
 
@@ -50,7 +51,6 @@ def test_reading_failures_are_also_sent_to_feishu(store, monkeypatch):
     assert len(failures) == 1
     assert "艾尔海森" in failures[0][2]
     assert "麻烦事" in failures[0][2]
-    assert "https://www.miyoushe.com/ys/article/61444429" in failures[0][2]
 
 
 def test_alert_channels_keep_feishu_when_configured():

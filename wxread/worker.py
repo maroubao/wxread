@@ -446,10 +446,10 @@ def _read_stall_alert(store: StateStore, env: Mapping[str, str], accounts: list[
     )
     deliveries = notify.dispatch(settings, title, message, channels=alert_channels)
     accepted = bool(deliveries) and all(delivery.ok for delivery in deliveries)
-    detail = "; ".join(scrub(delivery.detail) for delivery in deliveries if not delivery.ok)
+    detail = "; ".join(scrub(delivery.detail) for delivery in deliveries if delivery.detail)
     _record_ledger(store, key, "sent" if accepted else "failed", detail=detail)
-    if not accepted:
-        log.warning("阅读停摆提醒发送失败：%s", detail)
+    if detail:
+        log.info("阅读停摆提醒：%s", detail)
 
 
 def cmd_plan(store: StateStore, env: Mapping[str, str]) -> int:
@@ -685,7 +685,7 @@ def cmd_warm(store: StateStore, env: Mapping[str, str], transport_factory=None, 
                 title, message = notify.render_failure(result.label or result.account_id, result.note, "重新扫码后会恢复每日阅读")
                 after_send = mark_notified
             deliveries = notify.dispatch(settings, title, message)
-            if all(delivery.ok for delivery in deliveries):
+            if deliveries and all(delivery.ok for delivery in deliveries):
                 store.mutate_account(result.account_id, after_send, "chore(state): warm notification")
     if any(result.reason == warm_mod.WARM_REASON_STATE for result in summary.results):
         return EXIT_STATE

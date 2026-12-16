@@ -57,15 +57,12 @@ def render_run_report(records: list[Mapping]) -> tuple[str, str]:
         reason = record.get("reason") or ""
         tail = f"（{reason}）" if reason and level != "L0" else ""
         lines.append(f"{label}：{level} +{count}{tail}")
+    lines.append(f"——艾尔海森：{ALHAITHAM_LINES['success'] if ok == total else ALHAITHAM_LINES['fallback']}")
     return title, "\n".join(lines)
 
 
 def render_daily_report(records: list[Mapping], accounts: list[Mapping]) -> tuple[str, str]:
-    """日报：按账户给出 完成/已停止/未运行/中断/参数损坏/结果保存失败/需要重新扫码/未完成。
-
-    状态保存失败（state_error）不计入完成；计划账户没有 run 记录时按 batch 内
-    progress 区分未运行与中断；计划集合之外的账户不进入日报。
-    """
+    """按账户汇总完成、停止、未运行、中断、读取异常和结果保存失败。"""
     by_account: dict[str, Mapping] = {}
     for record in sorted(records, key=lambda item: str(item.get("started_at") or item.get("updated_at") or "")):
         by_account[str(record.get("account_id"))] = record
@@ -86,16 +83,18 @@ def render_daily_report(records: list[Mapping], accounts: list[Mapping]) -> tupl
         status = "完成" if ok else "需要重新扫码" if account.get("status") == "needs_login" else "未完成"
         if not ok and record.get("state_error"):
             status = "结果保存失败"
+        elif not ok and reason in {"payload_invalid", "no_synckey"} and count > 0:
+            status = "未完成"
         elif not ok and account.get("status") == "needs_login":
             status = "需要重新扫码"
         elif not ok and reason in {"cancelled", "superseded", "disabled", "interrupted"}:
             status = "已停止" if reason == "cancelled" else "中断"
             interrupted += 1
-        elif not ok and reason in {"payload_invalid", "no_synckey"}:
-            status = "参数损坏"
-        elif not ok and reason in {"late_start", "deadline"}:
+        elif not ok and reason in {"late_start", "deadline", "not_run"}:
             status = "未运行"
             not_run += 1
+        elif not ok and reason in {"payload_invalid", "no_synckey"} and count == 0:
+            status = "读取参数/响应异常"
         elif not record:
             progress = (account.get("extra") or {}).get("progress") or {}
             if progress.get("read_count"):
@@ -107,22 +106,25 @@ def render_daily_report(records: list[Mapping], accounts: list[Mapping]) -> tupl
         lines.append(f"{account.get('label') or account.get('id')}：{count / 2:g} / {target / 2:g} 分，{status}")
     tail = f"，{interrupted} 中断，{not_run} 未运行" if interrupted or not_run else ""
     title = f"{DEFAULT_SUBJECT_PREFIX} 今日阅读 {completed}/{len(enabled)} 账户完成，{total_reads / 2:g} 分钟{tail}"
-    return scrub(title), scrub("\n".join(lines) or "没有可运行账户，打开控制台扫码绑定。")
+    ending = "记录已核对，结果符合预期。" if completed == len(enabled) else "先处理明确失败项，其余账户无需重复操作。"
+    return scrub(title), scrub("\n".join(lines) + f"\n——艾尔海森：{ending}" if lines else "没有可运行账户，打开控制台扫码绑定。\n——艾尔海森：先补齐必要条件，再开始执行。")
 
 
-ALHAITHAM_MEME_LINK = "https://www.miyoushe.com/ys/article/61444429"
 ALHAITHAM_LINES = {
-    "rebind": "麻烦事。",
-    "params": "失策。",
-    "changed": "计划有变。",
-    "state": "预期之外…",
-    "stall": "一旦秩序被破坏，其后果会迅速蔓延。",
-    "warm": "我需要多花点时间。",
-    "fallback": "比起辞藻的包装，我更喜欢用事实说话。",
+    "rebind": "麻烦事，重新确认登录即可。",
+    "params": "读取条件尚未满足，先重新获取参数。",
+    "changed": "计划有变，按当前状态重新安排。",
+    "state": "预期之外，先确认结果是否已保存。",
+    "stall": "秩序出现偏差，先检查调度记录。",
+    "warm": "我需要多花点时间确认会话状态。",
+    "fallback": "比起猜测，不如先核对记录。",
+    "success": "结果符合预期。",
 }
 
 
-def _alhaitham_line(subject: str, reason: str = "", *, state_error: bool = False) -> str:
+def _alhaitham_line(subject: str, reason: str = "", *, state_error: bool = False, success: bool = False) -> str:
+    if success or subject == "阅读恢复":
+        return ALHAITHAM_LINES["success"]
     if subject == "阅读停摆提醒":
         return ALHAITHAM_LINES["stall"]
     if subject.startswith("保活"):
@@ -140,7 +142,7 @@ def _alhaitham_line(subject: str, reason: str = "", *, state_error: bool = False
 
 def _alhaitham_hint(subject: str, reason: str) -> str:
     if reason in {"payload_invalid", "no_synckey"}:
-        return "打开控制台，重新自动获取阅读参数后再试。"
+        return "检查本次读取的参数与响应；确认正文可读后，使用控制台重新自动获取参数。"
     if subject == "阅读停摆提醒":
         return "检查 read / warm workflow 是否连续失败，以及账户是否需要重新扫码。"
     if reason in {"cancelled", "superseded", "disabled", "interrupted", "interrupted_timeout", "deadline", "late_start"}:
@@ -151,12 +153,9 @@ def _alhaitham_hint(subject: str, reason: str) -> str:
 def render_failure(account_label: str, reason: str, hint: str = "", subject: str = "需要重新扫码") -> tuple[str, str]:
     title = f"{DEFAULT_SUBJECT_PREFIX} {subject}：{account_label}"
     lines = [f"账户：{account_label}", f"原因：{reason or '未提供'}"]
-    if hint:
-        lines.append(f"建议：{hint}")
-    else:
-        lines.append(f"建议：{_alhaitham_hint(subject, reason)}")
-    lines.append(f"——艾尔海森：{_alhaitham_line(subject, reason)}")
-    lines.append(f"Q版表情包：{ALHAITHAM_MEME_LINK}")
+    lines.append(f"建议：{hint or _alhaitham_hint(subject, reason)}")
+    success_like = subject in {"阅读恢复", "保活恢复"}
+    lines.append(f"——艾尔海森：{_alhaitham_line(subject, reason, success=success_like)}")
     return scrub(title), scrub("\n".join(lines))
 
 
@@ -165,35 +164,57 @@ def render_read_alert(record: Mapping) -> tuple[str, str]:
     reason = str(record.get("reason") or "")
     count = int(record.get("read_count") or 0)
     target = int(record.get("target_count") or 0)
-    recovered = count >= target and int(record.get("exit_code", 0)) == 0
-    if record.get("level") == "L3" and reason in {"payload_invalid", "no_synckey"}:
-        status, subject = "自动取参需重试", "自动取参需重试"
-    elif record.get("level") == "L3":
-        status, subject = "需要重新扫码", "需要重新扫码"
+    recovered = target > 0 and count >= target and int(record.get("exit_code", 0)) == 0 and not record.get("state_error")
+    if recovered:
+        status, subject = "阅读完成", "阅读完成"
     elif record.get("state_error"):
-        status, subject = "阅读结果保存失败", "阅读失败"
-    elif reason in {"payload_invalid", "no_synckey"}:
-        status, subject = "参数损坏", "阅读失败"
+        status, subject = "阅读结果保存失败", "阅读结果保存失败"
+    elif record.get("level") == "L3" and reason == "renew_failed":
+        status, subject = "需要重新扫码", "需要重新扫码"
+    elif reason in {"payload_invalid", "no_synckey"} and count == 0:
+        status, subject = "读取参数/响应异常", "自动取参需重试"
     elif reason in {"cancelled", "superseded", "disabled", "interrupted", "interrupted_timeout", "deadline", "late_start"}:
         status, subject = "阅读已停止", "阅读失败"
-    elif recovered:
-        status, subject = "阅读已恢复", "阅读恢复"
     else:
         status, subject = "阅读未完成", "阅读失败"
-    title = f"{DEFAULT_SUBJECT_PREFIX} {status}：{label}"
     lines = [
         f"状态：{status}",
         f"进度：{count}/{target} 次",
         f"原因：{reason or '未提供'}",
-        f"建议：{_alhaitham_hint(subject, reason)}",
-        f"——艾尔海森：{_alhaitham_line(subject, reason, state_error=bool(record.get('state_error')))}",
-        f"Q版表情包：{ALHAITHAM_MEME_LINK}",
     ]
-    return scrub(title), scrub("\n".join(lines))
+    display_reason = "" if reason in {"payload_invalid", "no_synckey"} and count > 0 else reason
+    if not recovered:
+        lines.append(f"建议：{_alhaitham_hint(subject, display_reason)}")
+    lines.append(f"——艾尔海森：{_alhaitham_line(subject, display_reason, state_error=bool(record.get('state_error')), success=recovered)}")
+    return scrub(f"{DEFAULT_SUBJECT_PREFIX} {status}：{label}"), scrub("\n".join(lines))
+
+
 
 
 def render_test(channel: str) -> tuple[str, str]:
     return f"{DEFAULT_SUBJECT_PREFIX} 测试通知（{channel}）", f"这是一条来自 wxread 的测试消息：{channel} 通道可用。"
+
+
+def _send_feishu_payload(cfg: Mapping, payload: Mapping) -> str:
+    payload = dict(payload)
+    secret = str(cfg.get("secret") or "")
+    if secret:
+        timestamp = str(int(time.time()))
+        signing_key = f"{timestamp}\n{secret}".encode("utf-8")
+        payload.update({
+            "timestamp": timestamp,
+            "sign": base64.b64encode(hmac.new(signing_key, b"", hashlib.sha256).digest()).decode(),
+        })
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    webhook = str(cfg.get("webhook") or "").strip()
+    raw = _post(webhook, body, {"Content-Type": "application/json"})
+    try:
+        response = json.loads(raw)
+    except ValueError:
+        raise NotifyError("飞书响应不是JSON")
+    if response.get("code", response.get("StatusCode")) != 0:
+        return str(response.get("msg") or response.get("StatusMessage") or "飞书接口返回失败")[:200]
+    return ""
 
 
 def _post(url: str, body: bytes, headers: Mapping[str, str]) -> str:
@@ -248,18 +269,7 @@ def send_feishu(cfg: Mapping, title: str, text: str) -> str:
     if not webhook:
         raise NotifyError("飞书缺少 webhook")
     payload = {"msg_type": "text", "content": {"text": f"{scrub(title)}\n{scrub(text)}"}}
-    secret = str(cfg.get("secret") or "")
-    if secret:
-        timestamp = str(int(time.time()))
-        signing_key = f"{timestamp}\n{secret}".encode("utf-8")
-        payload.update({"timestamp": timestamp, "sign": base64.b64encode(hmac.new(signing_key, b"", hashlib.sha256).digest()).decode()})
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    raw = _post(webhook, body, {"Content-Type": "application/json"})
-    try:
-        response = json.loads(raw)
-    except ValueError:
-        raise NotifyError("飞书响应不是JSON")
-    return "" if response.get("code", response.get("StatusCode")) == 0 else str(response.get("msg") or response.get("StatusMessage") or "飞书接口返回失败")[:200]
+    return _send_feishu_payload(cfg, payload)
 
 
 def send_telegram(cfg: Mapping, title: str, text: str) -> str:

@@ -13,7 +13,7 @@
 |---|---|---|---|
 | A1 | 微信读书 `cookies`（`wr_vid`/`wr_skey`/`pac_uid`） | 账号被完全接管；可读、可改书架 | `accounts/<id>.enc.json`（密文）；运行时仅内存 |
 | A2 | `read_payload`（`appId`/`ps`/`pc`/`ci`/`co`/`sm`/`pr`） | 与 A1 组合可伪造阅读请求 | 同上（密文） |
-| A3 | 通知凭据（SMTP 密码、PushPlus token、飞书 webhook、Telegram bot token） | 向用户推送钓鱼内容；token 滥用 | `settings.enc.json`（密文）+ Actions Secrets（仅入口） |
+| A3 | 通知凭据（SMTP 密码、PushPlus token、飞书 webhook / 可选 App Secret、Telegram bot token） | 向用户推送钓鱼内容；token 滥用 | `settings.enc.json`（密文）+ Actions Secrets（仅入口） |
 | A4 | `WXREAD_STATE_KEY`（32B 对称钥） | 解开全部 A1–A3 | Actions Secret；页面内仅内存 |
 | A5 | 仓库公钥 / 页面私钥（X25519） | 伪造指令或读取回执 | `control.json`（公钥明文）/ 页面内存（私钥） |
 | A6 | `GITHUB_TOKEN`（workflow 默认） | 改 `wxread-state` 分支、dispatch workflow | Actions 运行时注入 |

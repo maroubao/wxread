@@ -109,6 +109,27 @@ def test_worker_warns_once_then_confirms_once(store, monkeypatch):
     assert "重新扫码" in sent[1][0]
 
 
+def test_confirmed_text_warm_alert_is_not_repeated(store, monkeypatch):
+    from wxread import notify, worker
+
+    store.save_account(make_account())
+    store.save_settings({"notifications": {"enabled": True, "channels": ["feishu"], "feishu": {"webhook": "fixture"}}})
+    sent = []
+
+    def sender(channel, cfg, title, text):
+        sent.append((title, text))
+        return notify.NotifyResult(channel, True)
+
+    monkeypatch.setattr(notify, "send", sender)
+    for _attempt in range(4):
+        worker.cmd_warm(store, {}, transport_factory=RejectedTransport)
+    assert len(sent) == 2, sent
+    assert "保活预警" in sent[0][0]
+    assert "需要重新扫码" in sent[1][0]
+    assert all("艾尔海森" in item[1] for item in sent)
+    assert store.load_account("acc1")["warm_notified"] is True
+
+
 def test_first_confirmed_failure_is_only_a_warning(store):
     store.save_account(make_account())
     summary = warm.warm_all(store, transport_factory=RejectedTransport, now_iso=lambda: "2026-11-24T01:00:00Z")
